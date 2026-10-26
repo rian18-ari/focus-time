@@ -1,0 +1,8 @@
+{
+  "name": "Focus Time!",
+  "description": "extension to manage focus time and when its over",
+  "uuid": "focustime@ari.dev",
+  "shell-version": [
+    "50"
+  ]
+}
