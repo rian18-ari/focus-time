@@ -1,0 +1,66 @@
+name: Windows CI & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Run Windows Unit Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip -r windows/requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s windows/tests -v
+
+  release:
+    name: Build & Publish Windows Release
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build FocusTime.exe
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1 -BuildOnly
+
+      - name: Generate SHA256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Path "windows/dist/FocusTime.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  FocusTime.exe" | Set-Content -Path "windows/dist/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            windows/dist/FocusTime.exe
+            windows/dist/SHA256SUMS.txt
