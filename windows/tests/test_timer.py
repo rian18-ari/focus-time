@@ -1,3 +1,4 @@
+import ctypes
 import sys
 import tempfile
 import unittest
@@ -9,12 +10,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import focus_time_tray
 from focus_time_tray import (
     APP_VERSION,
+    AppSettings,
+    AudioPlayer,
+    DEFAULT_BREAK_SOUND,
+    DEFAULT_FOCUS_SOUND,
     FocusTimer,
+    SoundPreset,
+    build_phase_presets,
+    discover_windows_media_presets,
     export_app_icon,
+    format_sound_label,
     get_startup_command,
+    is_custom_local_sound,
     is_startup_enabled,
+    load_settings,
+    normalize_sound_source,
     render_tray_icon,
+    save_settings,
     set_startup_enabled,
+    sound_sources_equal,
 )
 
 
@@ -223,6 +237,131 @@ class TestWindowsStartupHelpers(unittest.TestCase):
         parts = APP_VERSION.split(".")
         self.assertEqual(len(parts), 3)
         self.assertTrue(all(part.isdigit() for part in parts))
+
+
+class TestAudioSettingsAndPresets(unittest.TestCase):
+    def test_load_and_save_settings_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = Path(tmpdir) / "FocusTime" / "config.json"
+            defaults = load_settings(cfg)
+            self.assertEqual(defaults.focus_minutes, 25)
+            self.assertEqual(defaults.break_minutes, 5)
+            self.assertEqual(defaults.focus_sound, DEFAULT_FOCUS_SOUND)
+            self.assertEqual(defaults.break_sound, DEFAULT_BREAK_SOUND)
+            self.assertTrue(defaults.sound_enabled)
+            self.assertTrue(defaults.notifications_enabled)
+
+            custom = AppSettings(
+                focus_minutes=45,
+                break_minutes=10,
+                focus_sound=r"file:C:\Sounds\focus_alarm.mp3",
+                break_sound=r"file:C:\Sounds\break_bell.wav",
+                sound_enabled=False,
+                notifications_enabled=True,
+            )
+            self.assertTrue(save_settings(custom, cfg))
+            loaded = load_settings(cfg)
+            self.assertEqual(loaded.focus_minutes, 45)
+            self.assertEqual(loaded.break_minutes, 10)
+            self.assertEqual(loaded.focus_sound, normalize_sound_source(custom.focus_sound))
+            self.assertEqual(loaded.break_sound, normalize_sound_source(custom.break_sound))
+            self.assertFalse(loaded.sound_enabled)
+            self.assertTrue(loaded.notifications_enabled)
+
+    def test_load_settings_recovers_from_corrupt_or_invalid_json(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = Path(tmpdir) / "config.json"
+            cfg.write_text("{not valid json", encoding="utf-8")
+            recovered = load_settings(cfg)
+            self.assertEqual(recovered, AppSettings())
+
+            cfg.write_text(
+                '{"focus_minutes": -10, "break_minutes": true, "sound_enabled": "yes", "focus_sound": "C:/alarm.mp3"}',
+                encoding="utf-8",
+            )
+            sanitized = load_settings(cfg)
+            self.assertEqual(sanitized.focus_minutes, 25)
+            self.assertEqual(sanitized.break_minutes, 5)
+            self.assertTrue(sanitized.sound_enabled)
+            self.assertTrue(sanitized.focus_sound.startswith("file:"))
+
+    def test_discover_media_presets_and_labels(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            media_dir = Path(tmpdir)
+            (media_dir / "Alarm01.wav").write_bytes(b"RIFF")
+            (media_dir / "tada.wav").write_bytes(b"RIFF")
+
+            discovered = discover_windows_media_presets(media_dir)
+            labels = [p.label for p in discovered]
+            self.assertEqual(labels, ["Alarm 01 (Windows)", "Tada (Windows)"])
+
+            focus_presets = build_phase_presets(is_break=False, media_dir=media_dir)
+            self.assertEqual(focus_presets[0].source, DEFAULT_FOCUS_SOUND)
+            self.assertEqual(len(focus_presets), 3)
+
+            custom_mp3 = r"file:D:\Audio\very_long_custom_lofi_focus_alarm_sound.mp3"
+            self.assertTrue(is_custom_local_sound(custom_mp3, focus_presets))
+            self.assertFalse(is_custom_local_sound(focus_presets[0].source, focus_presets))
+            self.assertFalse(is_custom_local_sound(focus_presets[1].source, focus_presets))
+
+            short_label = format_sound_label(custom_mp3, focus_presets, max_len=24)
+            self.assertLessEqual(len(short_label), 24)
+            self.assertTrue(short_label.endswith("..."))
+            self.assertEqual(format_sound_label(focus_presets[1].source, focus_presets), "Alarm 01 (Windows)")
+            self.assertEqual(
+                format_sound_label(DEFAULT_BREAK_SOUND),
+                "System Exclamation (Default)",
+            )
+
+    def test_sound_sources_equal_handles_case_and_separators(self):
+        self.assertTrue(
+            sound_sources_equal(
+                r"file:C:\Windows\Media\Alarm01.wav",
+                r"file:c:/windows/media/alarm01.wav",
+            )
+        )
+        self.assertFalse(
+            sound_sources_equal(DEFAULT_FOCUS_SOUND, DEFAULT_BREAK_SOUND)
+        )
+
+
+class TestAudioPlayer(unittest.TestCase):
+    def test_audio_player_plays_alias_wav_mci_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wav_file = Path(tmpdir) / "bell.wav"
+            wav_file.write_bytes(b"RIFF")
+            mp3_file = Path(tmpdir) / "alarm.mp3"
+            mp3_file.write_bytes(b"ID3")
+            missing_file = Path(tmpdir) / "missing.mp3"
+
+            player = AudioPlayer()
+            try:
+                with mock.patch.object(focus_time_tray, "play_sound") as mock_play_alias, mock.patch.object(
+                    player, "_play_wav_file", return_value=True
+                ) as mock_wav, mock.patch.object(
+                    player, "_play_mci_file", return_value=True
+                ) as mock_mci, mock.patch.object(
+                    player, "_stop_current"
+                ) as mock_stop:
+                    player._play_now(DEFAULT_FOCUS_SOUND, "SystemNotification")
+                    mock_play_alias.assert_called_once_with("SystemNotification")
+
+                    player._play_now(f"file:{wav_file}", "SystemNotification")
+                    mock_wav.assert_called_once_with(wav_file)
+
+                    player._play_now(f"file:{mp3_file}", "SystemExclamation")
+                    mock_mci.assert_called_once_with(mp3_file)
+
+                    mock_play_alias.reset_mock()
+                    player._play_now(f"file:{missing_file}", "SystemExclamation")
+                    mock_play_alias.assert_called_once_with("SystemExclamation")
+                    self.assertGreaterEqual(mock_stop.call_count, 4)
+            finally:
+                player.shutdown()
+
+    def test_open_file_name_struct_size(self):
+        expected = 152 if ctypes.sizeof(ctypes.c_void_p) == 8 else 88
+        self.assertEqual(ctypes.sizeof(focus_time_tray._OPENFILENAMEW), expected)
 
 
 if __name__ == "__main__":

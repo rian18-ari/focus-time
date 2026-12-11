@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada proyek ini akan didokumentasikan di file ini.
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- Submenu **Alarm & Notification** pada Windows System Tray dengan pengaturan audio terpisah untuk **Focus Finished Audio** dan **Break Finished Audio**.
+- Pilihan audio bawaan perangkat Windows (`Alarm 01–04`, `Ring 01`, `Chimes`, `Notify`, `Tada`, serta default sistem).
+- Fitur **Browse Local Audio...** menggunakan native Windows File Explorer untuk memilih file audio lokal (`.wav`, `.mp3`, `.wma`, `.m4a`, `.aac`, `.flac`, `.mid`).
+- Tombol **Test Focus Audio**, **Test Break Audio**, **Stop Audio**, serta toggle **Sound Enabled** dan **Notification Enabled**.
+- Penyimpanan pengaturan durasi dan audio otomatis di `%APPDATA%\FocusTime\config.json`.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added

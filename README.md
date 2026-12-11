@@ -11,7 +11,8 @@ Aplikasi timer Pomodoro ringan yang berjalan di **Windows System Tray** untuk me
 - **Pilihan Durasi Fleksibel**:
   - Fokus: `15`, `25` (default), `45`, `60` menit
   - Istirahat: `5` (default), `10`, `15` menit
-- **Notifikasi & Suara Sistem**: Menampilkan notifikasi Windows dan memutar suara sistem saat timer selesai.
+- **Alarm & Notifikasi Kustom**: Menampilkan notifikasi Windows dan memutar alarm saat sesi fokus atau istirahat selesai — bisa memilih audio bawaan Windows (`Alarm 01–04`, `Ring 01`, `Chimes`, `Notify`, `Tada`, default sistem) **atau memilih file audio lokal** dari perangkat (`.wav`, `.mp3`, `.wma`, `.m4a`, `.aac`, `.flac`).
+- **Kontrol Audio Lengkap & Tersimpan Otomatis**: Tersedia preview audio (`Test Audio`), tombol `Stop Audio`, toggle nyala/mati suara & notifikasi, serta penyimpanan pengaturan otomatis di `%APPDATA%\FocusTime\config.json`.
 - **Start with Windows**: Opsi auto-start langsung dari menu klik-kanan tray (melalui `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
 - **Single Instance**: Mencegah aplikasi terbuka lebih dari satu kali secara bersamaan.
 - **Portable `.exe`**: Tidak perlu instalasi Python untuk menjalankan file hasil rilis.
@@ -23,8 +24,9 @@ Aplikasi timer Pomodoro ringan yang berjalan di **Windows System Tray** untuk me
 3. Jalankan `FocusTime.exe` — ikon **Focus Time!** akan muncul di Windows System Tray (pojok kanan bawah).
 4. Klik kanan ikon di System Tray untuk:
    - Memulai sesi (**Start Focus** / **Start Break**)
-   - Mengatur ulang timer (**Reset**)
+   - Mengatur ulang timer (**Reset**) atau menghentikan alarm (**Stop Audio**)
    - Mengubah durasi fokus atau istirahat
+   - Mengatur **Alarm & Notification**: pilih suara bawaan perangkat atau **Browse Local Audio...** secara terpisah untuk *Focus Finished* dan *Break Finished*, tes audio, serta toggle suara/notifikasi
    - Mengaktifkan/menonaktifkan **Start with Windows**
 
 > **Catatan Windows SmartScreen:** Karena `FocusTime.exe` belum ditandatangani dengan sertifikat code-signing berbayar, Windows Defender SmartScreen mungkin menampilkan peringatan *"Windows protected your PC"* saat pertama kali dijalankan. Klik **More info** lalu **Run anyway** untuk melanjutkan. Anda juga dapat memverifikasi integritas file menggunakan `SHA256SUMS.txt` yang tersedia di halaman Release, atau mem-build sendiri dari source code di bawah.
