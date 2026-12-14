@@ -13,6 +13,7 @@ $AppScript = Join-Path $ScriptDir "focus_time_tray.py"
 $Requirements = Join-Path $ScriptDir "requirements.txt"
 $TestsDir = Join-Path $ScriptDir "tests"
 $AssetsDir = Join-Path $ScriptDir "build_assets"
+$ManifestPath = Join-Path $ScriptDir "FocusTime.manifest"
 $WorkDir = Join-Path $ScriptDir "build"
 $DistDir = Join-Path $ScriptDir "dist"
 $IconPath = Join-Path $AssetsDir "focus_time.ico"
@@ -70,10 +71,13 @@ python -m PyInstaller `
     --noconsole `
     --name "FocusTime" `
     --icon $IconPath `
+    --manifest $ManifestPath `
+    --paths $ScriptDir `
     --distpath $DistDir `
     --workpath $WorkDir `
     --specpath $WorkDir `
     --hidden-import pystray._win32 `
+    --hidden-import PIL._tkinter_finder `
     $AppScript
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build gagal."

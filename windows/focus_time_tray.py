@@ -19,6 +19,15 @@ from PIL import Image, ImageDraw, ImageFont
 import pystray
 from pystray import MenuItem as Item
 
+from focus_ui import (
+    TrayUIManager,
+    TrayUIState,
+    create_sharp_tray_icon,
+    enable_windows_dark_mode_menus,
+    enable_windows_dpi_awareness,
+    get_tray_icon_pixel_size,
+)
+
 try:
     import winsound
 except ImportError:  # pragma: no cover - non-Windows fallback
@@ -30,7 +39,7 @@ except ImportError:  # pragma: no cover - non-Windows fallback
     winreg = None
 
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 FOCUS_OPTIONS_MINUTES = (15, 25, 45, 60)
 BREAK_OPTIONS_MINUTES = (5, 10, 15)
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -331,6 +340,16 @@ class FocusTimer:
             icon = "☕" if is_break else "🎯"
         return f"{icon} {mins:02d}:{secs:02d}"
 
+    def format_menu_header(self) -> str:
+        time_left, _, is_break, is_running = self.snapshot()
+        mins = time_left // 60
+        secs = time_left % 60
+        if is_running:
+            phase = "On Break" if is_break else "Focusing"
+        else:
+            phase = "Break Ready" if is_break else "Focus Ready"
+        return f"{phase}  —  {mins:02d}:{secs:02d}"
+
 
 def _load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     for font_name in ("segoeuib.ttf", "arialbd.ttf", "segoeui.ttf", "arial.ttf"):
@@ -351,43 +370,45 @@ def render_tray_icon(
     is_running: bool,
     size: int = 64,
 ) -> Image.Image:
-    """Render a crisp anti-aliased RGBA tray icon for idle or active countdown states."""
-    scale = max(4, math.ceil((size * 2) / 64))
+    """Render a crisp high-DPI anti-aliased RGBA tray icon for idle or active countdown states."""
+    scale = max(6, math.ceil((size * 4) / 64))
     canvas_size = 64 * scale
     img = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    pad = 4 * scale
+    pad = 3 * scale
     box = [pad, pad, canvas_size - pad, canvas_size - pad]
 
     if not is_running:
-        # Idle: clean icon only (distinct visuals for focus ready vs break ready)
+        # Idle: clean geometric icon with crisp subtle rim highlight
         if is_break:
-            bg_color = (16, 145, 115, 255)
-            fg_color = (220, 252, 231, 255)
-            draw.ellipse(box, fill=bg_color)
+            bg_color = (16, 155, 118, 255)
+            rim_color = (52, 211, 153, 255)
+            fg_color = (236, 253, 245, 255)
+            draw.ellipse(box, fill=bg_color, outline=rim_color, width=2 * scale)
             # Minimalist coffee cup + handle + saucer
             draw.arc(
-                [39 * scale, 26 * scale, 51 * scale, 40 * scale],
+                [38 * scale, 25 * scale, 51 * scale, 40 * scale],
                 start=-90,
                 end=90,
                 fill=fg_color,
                 width=4 * scale,
             )
             draw.rounded_rectangle(
-                [17 * scale, 23 * scale, 43 * scale, 45 * scale],
+                [16 * scale, 22 * scale, 43 * scale, 45 * scale],
                 radius=6 * scale,
                 fill=fg_color,
             )
             draw.rounded_rectangle(
-                [18 * scale, 47 * scale, 44 * scale, 51 * scale],
+                [17 * scale, 47 * scale, 45 * scale, 51 * scale],
                 radius=2 * scale,
                 fill=fg_color,
             )
         else:
             bg_color = (67, 97, 238, 255)
-            ring_color = (224, 231, 255, 255)
-            draw.ellipse(box, fill=bg_color)
+            rim_color = (129, 152, 255, 255)
+            ring_color = (238, 242, 255, 255)
+            draw.ellipse(box, fill=bg_color, outline=rim_color, width=2 * scale)
             inner_pad = 14 * scale
             draw.ellipse(
                 [inner_pad, inner_pad, canvas_size - inner_pad, canvas_size - inner_pad],
@@ -401,9 +422,9 @@ def render_tray_icon(
             )
         return img.resize((size, size), Image.Resampling.LANCZOS)
 
-    # Running: dark circle + progress ring + remaining minutes centered
-    bg_color = (24, 24, 32, 255)
-    track_color = (58, 60, 74, 255)
+    # Running: dark circle + smooth progress ring + remaining minutes centered
+    bg_color = (22, 24, 34, 255)
+    track_color = (62, 66, 84, 255)
     progress_color = (34, 197, 94, 255) if is_break else (249, 115, 22, 255)
     ring_width = 7 * scale
 
@@ -425,7 +446,7 @@ def render_tray_icon(
     else:
         label = str(math.ceil(time_left / 60))
 
-    font = _load_font((26 if len(label) <= 2 else 22) * scale)
+    font = _load_font((27 if len(label) <= 2 else 22) * scale)
     bbox = draw.textbbox((0, 0), label, font=font)
     text_w = bbox[2] - bbox[0]
     text_h = bbox[3] - bbox[1]
@@ -810,12 +831,87 @@ class FocusTrayApp:
         self._state_cond = threading.Condition()
         self._next_tick: Optional[float] = None
         self._worker_thread: Optional[threading.Thread] = None
-        self.icon = pystray.Icon(
+        self.ui = TrayUIManager(
+            get_state=self._build_ui_state,
+            render_app_logo=lambda sz: render_tray_icon(
+                25 * 60, 25 * 60, is_break=False, is_running=False, size=sz
+            ),
+            focus_options=FOCUS_OPTIONS_MINUTES,
+            break_options=BREAK_OPTIONS_MINUTES,
+            on_start=self._start_timer,
+            on_reset=self._reset_timer,
+            on_stop_audio=self._stop_alarm_and_refresh,
+            on_set_focus=self._set_focus_minutes,
+            on_set_break=self._set_break_minutes,
+            on_toggle_sound=self._toggle_sound,
+            on_toggle_notifications=self._toggle_notifications,
+            on_toggle_startup=self._toggle_startup,
+        )
+        self.icon = create_sharp_tray_icon(
             name="focus-time",
             icon=self._build_icon_image(),
             title=self.timer.format_tooltip(),
             menu=self._build_menu(),
+            menu_icon_resolver=self._resolve_menu_icon,
+            on_before_menu=self.ui.hide_flyout,
         )
+
+    def _build_ui_state(self) -> TrayUIState:
+        time_left, total, is_break, is_running = self.timer.snapshot()
+        return TrayUIState(
+            time_left=time_left,
+            total_duration=total,
+            is_break=is_break,
+            is_running=is_running,
+            focus_minutes=self.settings.focus_minutes,
+            break_minutes=self.settings.break_minutes,
+            sound_enabled=self.settings.sound_enabled,
+            notifications_enabled=self.settings.notifications_enabled,
+            startup_enabled=is_startup_enabled(),
+            alarm_active=self._alarm_active,
+            version=APP_VERSION,
+        )
+
+    @staticmethod
+    def _resolve_menu_icon(descriptor: Item) -> Optional[str]:
+        text = (descriptor.text or "").strip()
+        if text.startswith("Focus Ready"):
+            return "focus"
+        if text.startswith("Focusing"):
+            return "running"
+        if text.startswith(("Break Ready", "On Break")):
+            return "break"
+        if text == "Open Focus Panel":
+            return "panel"
+        if text == "Start Focus":
+            return "play"
+        if text == "Start Break":
+            return "play_break"
+        if text == "Reset Timer":
+            return "reset"
+        if text == "Stop Audio":
+            return "stop"
+        if text.startswith("Focus Duration"):
+            return "timer"
+        if text.startswith("Break Duration"):
+            return "break"
+        if text == "Alarm & Notification":
+            return "bell"
+        if text == "Focus Finished Audio":
+            return "focus"
+        if text == "Break Finished Audio":
+            return "break"
+        if text.startswith("Active:"):
+            return "audio"
+        if text.startswith("Browse Local Audio"):
+            return "folder"
+        if text.startswith("Test "):
+            return "play"
+        if text.startswith("About "):
+            return "info"
+        if text == "Quit":
+            return "quit"
+        return None
 
     def _save_settings(self) -> None:
         save_settings(self.settings, self._config_path)
@@ -826,7 +922,8 @@ class FocusTrayApp:
 
     def _build_icon_image(self) -> Image.Image:
         time_left, total, is_break, is_running = self.timer.snapshot()
-        return render_tray_icon(time_left, total, is_break, is_running)
+        icon_size = max(64, get_tray_icon_pixel_size() * 2)
+        return render_tray_icon(time_left, total, is_break, is_running, size=icon_size)
 
     def _refresh_tray(self) -> None:
         if self._stop_event.is_set():
@@ -834,8 +931,9 @@ class FocusTrayApp:
         self.icon.icon = self._build_icon_image()
         self.icon.title = self.timer.format_tooltip()
         self.icon.update_menu()
+        self.ui.notify_state_changed()
 
-    def _on_start(self, icon: pystray.Icon, item: Item) -> None:
+    def _start_timer(self) -> None:
         self._stop_alarm()
         if self.timer.start():
             self._refresh_tray()
@@ -843,7 +941,7 @@ class FocusTrayApp:
                 self._next_tick = time.monotonic() + 1.0
                 self._state_cond.notify_all()
 
-    def _on_reset(self, icon: pystray.Icon, item: Item) -> None:
+    def _reset_timer(self) -> None:
         self._stop_alarm()
         self.timer.reset()
         self._refresh_tray()
@@ -851,25 +949,62 @@ class FocusTrayApp:
             self._next_tick = None
             self._state_cond.notify_all()
 
-    def _on_stop_audio(self, icon: pystray.Icon, item: Item) -> None:
+    def _stop_alarm_and_refresh(self) -> None:
         self._stop_alarm()
         self._refresh_tray()
 
+    def _set_focus_minutes(self, minutes: int) -> None:
+        self.timer.set_focus_duration(minutes)
+        self.settings.focus_minutes = minutes
+        self._save_settings()
+        self._refresh_tray()
+
+    def _set_break_minutes(self, minutes: int) -> None:
+        self.timer.set_break_duration(minutes)
+        self.settings.break_minutes = minutes
+        self._save_settings()
+        self._refresh_tray()
+
+    def _toggle_sound(self) -> None:
+        self.settings.sound_enabled = not self.settings.sound_enabled
+        if not self.settings.sound_enabled:
+            self._stop_alarm()
+        self._save_settings()
+        self._refresh_tray()
+
+    def _toggle_notifications(self) -> None:
+        self.settings.notifications_enabled = not self.settings.notifications_enabled
+        self._save_settings()
+        self._refresh_tray()
+
+    def _toggle_startup(self) -> None:
+        set_startup_enabled(not is_startup_enabled())
+        self._refresh_tray()
+
+    def _on_open_panel(self, icon: pystray.Icon, item: Item) -> None:
+        self.ui.toggle_flyout()
+
+    def _on_about(self, icon: pystray.Icon, item: Item) -> None:
+        self.ui.show_about()
+
+    def _on_start(self, icon: pystray.Icon, item: Item) -> None:
+        self._start_timer()
+
+    def _on_reset(self, icon: pystray.Icon, item: Item) -> None:
+        self._reset_timer()
+
+    def _on_stop_audio(self, icon: pystray.Icon, item: Item) -> None:
+        self._stop_alarm_and_refresh()
+
     def _make_focus_setter(self, minutes: int) -> Callable[[pystray.Icon, Item], None]:
         def _setter(icon: pystray.Icon, item: Item) -> None:
-            self.timer.set_focus_duration(minutes)
-            self.settings.focus_minutes = minutes
-            self._save_settings()
-            self._refresh_tray()
+            self._set_focus_minutes(minutes)
 
         return _setter
 
     def _make_break_setter(self, minutes: int) -> Callable[[pystray.Icon, Item], None]:
         def _setter(icon: pystray.Icon, item: Item) -> None:
-            self.timer.set_break_duration(minutes)
-            self.settings.break_minutes = minutes
-            self._save_settings()
-            self._refresh_tray()
+            self._set_break_minutes(minutes)
 
         return _setter
 
@@ -945,24 +1080,18 @@ class FocusTrayApp:
         self._refresh_tray()
 
     def _on_toggle_sound(self, icon: pystray.Icon, item: Item) -> None:
-        self.settings.sound_enabled = not self.settings.sound_enabled
-        if not self.settings.sound_enabled:
-            self._stop_alarm()
-        self._save_settings()
-        self._refresh_tray()
+        self._toggle_sound()
 
     def _on_toggle_notifications(self, icon: pystray.Icon, item: Item) -> None:
-        self.settings.notifications_enabled = not self.settings.notifications_enabled
-        self._save_settings()
-        self._refresh_tray()
+        self._toggle_notifications()
 
     def _on_toggle_startup(self, icon: pystray.Icon, item: Item) -> None:
-        set_startup_enabled(not is_startup_enabled())
-        self._refresh_tray()
+        self._toggle_startup()
 
     def _on_quit(self, icon: pystray.Icon, item: Item) -> None:
         self._stop_alarm()
         self._stop_event.set()
+        self.ui.shutdown()
         with self._state_cond:
             self._next_tick = None
             self._state_cond.notify_all()
@@ -976,7 +1105,7 @@ class FocusTrayApp:
 
         items: list[Item] = [
             Item(
-                lambda item: f"🎵 Active: {format_sound_label(_get_current(), presets)}",
+                lambda item: f"Active: {format_sound_label(_get_current(), presets)}",
                 None,
                 enabled=False,
             ),
@@ -993,7 +1122,7 @@ class FocusTrayApp:
             )
         items.append(
             Item(
-                lambda item: f"🎵 Local: {format_sound_label(_get_current(), presets)}",
+                lambda item: f"Local: {format_sound_label(_get_current(), presets)}",
                 self._on_browse_break_audio if is_break else self._on_browse_focus_audio,
                 checked=lambda item: is_custom_local_sound(_get_current(), presets),
                 radio=True,
@@ -1004,11 +1133,11 @@ class FocusTrayApp:
             [
                 pystray.Menu.SEPARATOR,
                 Item(
-                    "📂 Browse Local Audio...",
+                    "Browse Local Audio...",
                     self._on_browse_break_audio if is_break else self._on_browse_focus_audio,
                 ),
                 Item(
-                    "▶️ Test Break Audio" if is_break else "▶️ Test Focus Audio",
+                    "Test Break Audio" if is_break else "Test Focus Audio",
                     self._on_test_break_audio if is_break else self._on_test_focus_audio,
                 ),
             ]
@@ -1042,49 +1171,60 @@ class FocusTrayApp:
 
         alarm_submenu = pystray.Menu(
             Item(
-                "🔊 Sound Enabled",
+                "Sound Enabled",
                 self._on_toggle_sound,
                 checked=lambda item: self.settings.sound_enabled,
             ),
             Item(
-                "💬 Notification Enabled",
+                "Notification Enabled",
                 self._on_toggle_notifications,
                 checked=lambda item: self.settings.notifications_enabled,
             ),
             pystray.Menu.SEPARATOR,
-            Item("🎯 Focus Finished Audio", self._build_audio_phase_submenu(is_break=False)),
-            Item("☕ Break Finished Audio", self._build_audio_phase_submenu(is_break=True)),
+            Item("Focus Finished Audio", self._build_audio_phase_submenu(is_break=False)),
+            Item("Break Finished Audio", self._build_audio_phase_submenu(is_break=True)),
             pystray.Menu.SEPARATOR,
-            Item("⏹️ Stop Audio", self._on_stop_audio),
+            Item("Stop Audio", self._on_stop_audio),
         )
 
         return pystray.Menu(
-            Item(lambda item: self.timer.format_status_menu(), None, enabled=False),
+            Item(lambda item: self.timer.format_menu_header(), None, enabled=False),
             pystray.Menu.SEPARATOR,
             Item(
-                lambda item: "☕ Start Break" if self.timer.is_break else "🚀 Start Focus",
-                self._on_start,
-                enabled=lambda item: not self.timer.is_running,
+                "Open Focus Panel",
+                self._on_open_panel,
                 default=True,
             ),
-            Item("🛑 Reset", self._on_reset),
             Item(
-                "⏹️ Stop Audio",
+                lambda item: "Start Break" if self.timer.is_break else "Start Focus",
+                self._on_start,
+                enabled=lambda item: not self.timer.is_running,
+            ),
+            Item("Reset Timer", self._on_reset),
+            Item(
+                "Stop Audio",
                 self._on_stop_audio,
                 visible=lambda item: self._alarm_active,
             ),
             pystray.Menu.SEPARATOR,
-            Item("⏱️ Set Focus Duration", focus_submenu),
-            Item("☕ Set Break Duration", break_submenu),
-            Item("🔔 Alarm & Notification", alarm_submenu),
+            Item(
+                lambda item: f"Focus Duration ({self.settings.focus_minutes}m)",
+                focus_submenu,
+            ),
+            Item(
+                lambda item: f"Break Duration ({self.settings.break_minutes}m)",
+                break_submenu,
+            ),
+            Item("Alarm & Notification", alarm_submenu),
             pystray.Menu.SEPARATOR,
             Item(
-                "🔁 Start with Windows",
+                "Start with Windows",
                 self._on_toggle_startup,
                 checked=lambda item: is_startup_enabled(),
                 visible=winreg is not None,
             ),
-            Item("❌ Quit", self._on_quit),
+            Item("About Focus Time!", self._on_about),
+            Item("Quit", self._on_quit),
         )
 
     def _tick_loop(self) -> None:
@@ -1147,6 +1287,7 @@ class FocusTrayApp:
                 self._state_cond.notify_all()
             if self._worker_thread is not None:
                 self._worker_thread.join(timeout=2.0)
+            self.ui.shutdown()
             self.audio_player.shutdown()
 
 
@@ -1188,6 +1329,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.disable_startup:
         return 0 if set_startup_enabled(False) else 1
+
+    enable_windows_dpi_awareness()
+    enable_windows_dark_mode_menus()
 
     instance_lock = SingleInstanceLock()
     if not instance_lock.acquire():

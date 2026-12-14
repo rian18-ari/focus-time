@@ -364,5 +364,106 @@ class TestAudioPlayer(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(focus_time_tray._OPENFILENAMEW), expected)
 
 
+class TestSharpUIAndAboutMenu(unittest.TestCase):
+    def test_format_menu_header_all_states(self):
+        timer = FocusTimer(focus_minutes=25, break_minutes=5)
+        self.assertEqual(timer.format_menu_header(), "Focus Ready  —  25:00")
+
+        timer.start()
+        timer.tick()
+        self.assertEqual(timer.format_menu_header(), "Focusing  —  24:59")
+
+        timer.time_left = 0
+        timer.tick()
+        self.assertEqual(timer.format_menu_header(), "Break Ready  —  05:00")
+
+        timer.start()
+        timer.tick()
+        self.assertEqual(timer.format_menu_header(), "On Break  —  04:59")
+
+    def test_manifest_declares_per_monitor_v2_dpi_awareness(self):
+        manifest_path = Path(__file__).resolve().parents[1] / "FocusTime.manifest"
+        self.assertTrue(manifest_path.is_file())
+        content = manifest_path.read_text(encoding="utf-8")
+        self.assertIn("PerMonitorV2", content)
+        self.assertIn("Microsoft.Windows.Common-Controls", content)
+
+    def test_render_menu_icons_and_flyout_ring(self):
+        import focus_ui
+
+        kinds = (
+            "focus",
+            "running",
+            "break",
+            "panel",
+            "play",
+            "play_break",
+            "reset",
+            "stop",
+            "timer",
+            "bell",
+            "folder",
+            "audio",
+            "info",
+            "quit",
+        )
+        for dark in (True, False):
+            palette = focus_ui.get_ui_palette(dark)
+            self.assertEqual(palette.dark, dark)
+            for kind in kinds:
+                img = focus_ui.render_menu_icon(kind, size=24, dark_mode=dark)
+                self.assertEqual(img.size, (24, 24))
+                self.assertEqual(img.mode, "RGBA")
+
+            ring = focus_ui.render_flyout_ring(15 * 60, 25 * 60, False, True, size=180, dark_mode=dark)
+            self.assertEqual(ring.size, (180, 180))
+            self.assertEqual(ring.mode, "RGBA")
+
+            if sys.platform == "win32":
+                hbmp = focus_ui.pil_image_to_hbitmap(
+                    focus_ui.render_menu_icon("info", size=20, dark_mode=dark)
+                )
+                self.assertIsNotNone(hbmp)
+                self.assertGreater(hbmp, 0)
+                focus_ui.delete_hbitmap(hbmp)
+
+    def test_tray_menu_contains_about_and_panel_and_triggers_actions(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg = Path(tmpdir) / "config.json"
+            app = focus_time_tray.FocusTrayApp(config_path=cfg)
+            try:
+                menu_items = list(app.icon.menu.items)
+                texts = [item.text for item in menu_items if item is not focus_time_tray.pystray.Menu.SEPARATOR]
+                self.assertIn("Open Focus Panel", texts)
+                self.assertIn("About Focus Time!", texts)
+                self.assertIn("Quit", texts)
+
+                about_item = next(
+                    item for item in menu_items
+                    if item is not focus_time_tray.pystray.Menu.SEPARATOR and item.text == "About Focus Time!"
+                )
+                self.assertEqual(app._resolve_menu_icon(about_item), "info")
+
+                with mock.patch.object(app.ui, "show_about") as mock_about, mock.patch.object(
+                    app.ui, "toggle_flyout"
+                ) as mock_panel:
+                    app._on_about(app.icon, about_item)
+                    mock_about.assert_called_once()
+
+                    panel_item = next(
+                        item for item in menu_items
+                        if item is not focus_time_tray.pystray.Menu.SEPARATOR and item.text == "Open Focus Panel"
+                    )
+                    self.assertEqual(app._resolve_menu_icon(panel_item), "panel")
+                    app._on_open_panel(app.icon, panel_item)
+                    mock_panel.assert_called_once()
+
+                state = app._build_ui_state()
+                self.assertEqual(state.version, APP_VERSION)
+            finally:
+                app.ui.shutdown()
+                app.audio_player.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()
