@@ -5,6 +5,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 import math
 import os
+from pathlib import Path
 import queue
 import sys
 import tempfile
@@ -13,7 +14,7 @@ import time
 import webbrowser
 from typing import Any, Callable, Optional
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 import pystray
 
 try:
@@ -44,6 +45,9 @@ APP_DESCRIPTION = (
     "Pomodoro timer ringan di Windows System Tray\n"
     "untuk menjaga ritme kerja fokus dan istirahat."
 )
+MAIN_LOGO_FILENAME = "main-logo.png"
+TEXT_LOGO_FILENAME = "text.png"
+_ASSET_CROP_CACHE: dict[tuple[str, int, int], Image.Image] = {}
 
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 PROCESS_PER_MONITOR_DPI_AWARE = 2
@@ -426,6 +430,111 @@ def _load_ui_font(size: int, bold: bool = True) -> ImageFont.ImageFont | ImageFo
         return ImageFont.load_default()
 
 
+def get_assets_dir() -> Path:
+    """Resolve the repository or PyInstaller-bundled assets directory."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "assets"
+        if bundled.is_dir():
+            return bundled
+    repo_assets = Path(__file__).resolve().parent.parent / "assets"
+    if repo_assets.is_dir():
+        return repo_assets
+    return Path(__file__).resolve().parent / "assets"
+
+
+def get_asset_path(filename: str) -> Path:
+    return get_assets_dir() / filename
+
+
+def _load_cropped_rgba_asset(path: Path) -> Optional[Image.Image]:
+    try:
+        resolved = path.resolve()
+        stat = resolved.stat()
+    except OSError:
+        return None
+
+    cache_key = (str(resolved), stat.st_mtime_ns, stat.st_size)
+    cached = _ASSET_CROP_CACHE.get(cache_key)
+    if cached is not None:
+        return cached.copy()
+
+    try:
+        with Image.open(resolved) as raw:
+            rgba = raw.convert("RGBA")
+            bbox = rgba.getbbox()
+            cropped = rgba.crop(bbox) if bbox is not None else rgba.copy()
+    except OSError:
+        return None
+
+    _ASSET_CROP_CACHE[cache_key] = cropped
+    return cropped.copy()
+
+
+def render_app_logo_icon(
+    size: int = 64,
+    *,
+    padding_ratio: float = 0.04,
+    asset_path: Optional[Path] = None,
+) -> Optional[Image.Image]:
+    """Render the square app icon from assets/main-logo.png with tight HiDPI framing."""
+    target_size = max(1, int(size))
+    source_path = asset_path if asset_path is not None else get_asset_path(MAIN_LOGO_FILENAME)
+    cropped = _load_cropped_rgba_asset(source_path)
+    if cropped is None:
+        return None
+
+    clamped_pad = max(0.0, min(0.35, padding_ratio))
+    inner = max(1, round(target_size * (1.0 - 2.0 * clamped_pad)))
+    src_w, src_h = cropped.size
+    scale = min(inner / src_w, inner / src_h)
+    new_w = max(1, round(src_w * scale))
+    new_h = max(1, round(src_h * scale))
+    resized = cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+    canvas = Image.new("RGBA", (target_size, target_size), (0, 0, 0, 0))
+    offset_x = (target_size - new_w) // 2
+    offset_y = (target_size - new_h) // 2
+    canvas.paste(resized, (offset_x, offset_y), resized)
+    return canvas
+
+
+def render_about_wordmark(
+    max_width: int = 230,
+    max_height: int = 74,
+    *,
+    dark_mode: bool = False,
+    asset_path: Optional[Path] = None,
+) -> Optional[Image.Image]:
+    """Render the text-only FocusTime! wordmark from assets/text.png for the About dialog."""
+    source_path = asset_path if asset_path is not None else get_asset_path(TEXT_LOGO_FILENAME)
+    cropped = _load_cropped_rgba_asset(source_path)
+    if cropped is None:
+        return None
+
+    if dark_mode:
+        # Remap black lettering in text.png to crisp off-white for dark backgrounds while
+        # preserving the royal-blue brand accents and exact alpha anti-aliasing.
+        r, g, b, a = cropped.split()
+        max_rgb = ImageChops.lighter(ImageChops.lighter(r, g), b)
+        blue_diff = ImageChops.subtract(b, r)
+        is_dark = max_rgb.point(lambda v: 255 if v <= 60 else 0)
+        is_not_blue = blue_diff.point(lambda v: 255 if v < 25 else 0)
+        has_alpha = a.point(lambda v: 255 if v > 0 else 0)
+        dark_mask = ImageChops.darker(ImageChops.darker(is_dark, is_not_blue), has_alpha)
+        light_fill = Image.new("RGBA", cropped.size, (243, 244, 246, 255))
+        cropped = Image.composite(light_fill, cropped, dark_mask)
+        cropped.putalpha(a)
+
+    src_w, src_h = cropped.size
+    limit_w = max(1, int(max_width))
+    limit_h = max(1, int(max_height))
+    scale = min(limit_w / src_w, limit_h / src_h)
+    new_w = max(1, round(src_w * scale))
+    new_h = max(1, round(src_h * scale))
+    return cropped.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+
 def render_menu_icon(kind: str, size: int = 20, dark_mode: bool = True) -> Image.Image:
     """Render a crisp 4x-supersampled RGBA icon for Windows native context menu items."""
     scale = 4
@@ -444,6 +553,9 @@ def render_menu_icon(kind: str, size: int = 20, dark_mode: bool = True) -> Image
         return round(v * scale)
 
     if kind == "focus":
+        brand_icon = render_app_logo_icon(size=size, padding_ratio=0.06)
+        if brand_icon is not None:
+            return brand_icon
         draw.ellipse([_p(7), _p(7), _p(57), _p(57)], outline=indigo, width=_p(5))
         draw.ellipse([_p(18), _p(18), _p(46), _p(46)], outline=indigo, width=_p(4))
         draw.ellipse([_p(27), _p(27), _p(37), _p(37)], fill=indigo)
@@ -860,6 +972,7 @@ class TrayUIManager:
         *,
         get_state: Callable[[], TrayUIState],
         render_app_logo: Callable[[int], Image.Image],
+        render_about_logo: Optional[Callable[[int, int, bool], Optional[Image.Image]]] = None,
         focus_options: tuple[int, ...],
         break_options: tuple[int, ...],
         on_start: Callable[[], None],
@@ -873,6 +986,13 @@ class TrayUIManager:
     ) -> None:
         self._get_state = get_state
         self._render_app_logo = render_app_logo
+        self._render_about_logo = render_about_logo or (
+            lambda max_w, max_h, dark_mode: render_about_wordmark(
+                max_width=max_w,
+                max_height=max_h,
+                dark_mode=dark_mode,
+            )
+        )
         self._focus_options = focus_options
         self._break_options = break_options
         self._on_start = on_start
@@ -1542,19 +1662,20 @@ class TrayUIManager:
         body = tk.Frame(win, bg=p.bg, padx=px(24), pady=px(20))
         body.pack(fill="both", expand=True)
 
-        # Hero emblem + title + version badge
-        emblem_img = self._render_app_logo(px(64))
-        emblem_tk = ImageTk.PhotoImage(emblem_img)
-        self._about_images["emblem"] = emblem_tk
-        tk.Label(body, image=emblem_tk, bg=p.bg).pack(pady=(0, px(10)))
-
-        tk.Label(
-            body,
-            text=APP_NAME,
-            bg=p.bg,
-            fg=p.text,
-            font=self._font(19, dpi, "bold"),
-        ).pack()
+        # Hero wordmark logo (text-only) + version badge
+        wordmark_img = self._render_about_logo(px(230), px(74), dark)
+        if wordmark_img is not None:
+            wordmark_tk = ImageTk.PhotoImage(wordmark_img)
+            self._about_images["wordmark"] = wordmark_tk
+            tk.Label(body, image=wordmark_tk, bg=p.bg, bd=0).pack(pady=(px(2), px(8)))
+        else:
+            tk.Label(
+                body,
+                text=APP_NAME,
+                bg=p.bg,
+                fg=p.text,
+                font=self._font(19, dpi, "bold"),
+            ).pack(pady=(0, px(4)))
 
         tk.Label(
             body,
@@ -1564,7 +1685,7 @@ class TrayUIManager:
             font=self._font(11, dpi, "bold"),
             padx=px(12),
             pady=px(3),
-        ).pack(pady=(px(6), px(10)))
+        ).pack(pady=(px(4), px(10)))
 
         tk.Label(
             body,

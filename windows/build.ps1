@@ -9,6 +9,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot = Split-Path -Parent $ScriptDir
+$BrandAssetsDir = Join-Path $RepoRoot "assets"
+$MainLogoPng = Join-Path $BrandAssetsDir "main-logo.png"
+$TextLogoPng = Join-Path $BrandAssetsDir "text.png"
 $AppScript = Join-Path $ScriptDir "focus_time_tray.py"
 $Requirements = Join-Path $ScriptDir "requirements.txt"
 $TestsDir = Join-Path $ScriptDir "tests"
@@ -63,6 +67,15 @@ if ($LASTEXITCODE -ne 0) {
     throw "Gagal mengekspor icon aplikasi."
 }
 
+$PyInstallerDataArgs = @()
+foreach ($AssetFile in @($MainLogoPng, $TextLogoPng)) {
+    if (-not (Test-Path $AssetFile)) {
+        throw "File aset logo tidak ditemukan: $AssetFile"
+    }
+    $PyInstallerDataArgs += "--add-data"
+    $PyInstallerDataArgs += "$AssetFile;assets"
+}
+
 Write-Host "[5/6] Mem-build FocusTime.exe dengan PyInstaller..." -ForegroundColor Cyan
 python -m PyInstaller `
     --noconfirm `
@@ -78,6 +91,7 @@ python -m PyInstaller `
     --specpath $WorkDir `
     --hidden-import pystray._win32 `
     --hidden-import PIL._tkinter_finder `
+    @PyInstallerDataArgs `
     $AppScript
 if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller build gagal."

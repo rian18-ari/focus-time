@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek ini akan didokumentasikan di file ini.
 
+## [1.2.1] - 2026-12-15
+
+### Changed
+- Menggunakan aset logo kustom **Focus Time!** untuk ikon aplikasi Windows, ikon System Tray (saat idle), ikon menu Fokus, serta wordmark teks pada jendela **About Focus Time!** (dengan penyesuaian warna otomatis untuk tema gelap/terang).
+- Menyertakan aset logo pada proses build PyInstaller (`windows/build.ps1`) dan menambahkan logo pada `README.md`.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added

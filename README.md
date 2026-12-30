@@ -1,6 +1,8 @@
 # Focus Time!
 
-[![Version](https://img.shields.io/badge/version-1.2.0-4361EE)](CHANGELOG.md)
+![Focus Time! logo](assets/main-logo-with-text.png)
+
+[![Version](https://img.shields.io/badge/version-1.2.1-4361EE)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4)](#download--cara-pakai-windows)
 [![License](https://img.shields.io/badge/license-MIT-10B981)](LICENSE)
 

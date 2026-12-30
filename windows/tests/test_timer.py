@@ -464,6 +464,51 @@ class TestSharpUIAndAboutMenu(unittest.TestCase):
                 app.ui.shutdown()
                 app.audio_player.shutdown()
 
+    def test_brand_logo_icon_and_about_wordmark_rendering(self):
+        import focus_ui
+
+        main_logo_path = focus_ui.get_asset_path(focus_ui.MAIN_LOGO_FILENAME)
+        text_logo_path = focus_ui.get_asset_path(focus_ui.TEXT_LOGO_FILENAME)
+        self.assertTrue(main_logo_path.is_file())
+        self.assertTrue(text_logo_path.is_file())
+
+        # App icon matches assets/main-logo.png and is used for Focus idle tray icon
+        brand_icon = focus_ui.render_app_logo_icon(size=64)
+        self.assertIsNotNone(brand_icon)
+        self.assertEqual(brand_icon.size, (64, 64))
+        self.assertEqual(brand_icon.mode, "RGBA")
+        # Center of concentric ring logo is crisp white
+        center_r, center_g, center_b, center_a = brand_icon.getpixel((32, 32))
+        self.assertGreater(center_a, 240)
+        self.assertGreater(center_r, 230)
+        self.assertGreater(center_g, 230)
+        self.assertGreater(center_b, 230)
+
+        tray_idle = render_tray_icon(25 * 60, 25 * 60, False, False, size=64)
+        self.assertEqual(tray_idle.tobytes(), brand_icon.tobytes())
+
+        # About wordmark renders text.png cropped tightly and adapts dark lettering in dark mode
+        light_wm = focus_ui.render_about_wordmark(max_width=230, max_height=74, dark_mode=False)
+        dark_wm = focus_ui.render_about_wordmark(max_width=230, max_height=74, dark_mode=True)
+        self.assertIsNotNone(light_wm)
+        self.assertIsNotNone(dark_wm)
+        self.assertEqual(light_wm.size, dark_wm.size)
+        self.assertLessEqual(light_wm.width, 230)
+        self.assertLessEqual(light_wm.height, 74)
+        self.assertGreater(light_wm.width, light_wm.height * 2)
+        self.assertNotEqual(light_wm.tobytes(), dark_wm.tobytes())
+
+        # Missing asset paths degrade cleanly to None
+        missing = Path(__file__).resolve().parent / "__does_not_exist__.png"
+        self.assertIsNone(focus_ui.render_app_logo_icon(size=32, asset_path=missing))
+        self.assertIsNone(focus_ui.render_about_wordmark(asset_path=missing))
+
+        # PyInstaller build script bundles both logo assets
+        build_script = (Path(__file__).resolve().parents[1] / "build.ps1").read_text(encoding="utf-8")
+        self.assertIn("main-logo.png", build_script)
+        self.assertIn("text.png", build_script)
+        self.assertIn("--add-data", build_script)
+
 
 if __name__ == "__main__":
     unittest.main()

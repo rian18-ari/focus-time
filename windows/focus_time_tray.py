@@ -26,6 +26,8 @@ from focus_ui import (
     enable_windows_dark_mode_menus,
     enable_windows_dpi_awareness,
     get_tray_icon_pixel_size,
+    render_about_wordmark,
+    render_app_logo_icon,
 )
 
 try:
@@ -39,7 +41,7 @@ except ImportError:  # pragma: no cover - non-Windows fallback
     winreg = None
 
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 FOCUS_OPTIONS_MINUTES = (15, 25, 45, 60)
 BREAK_OPTIONS_MINUTES = (5, 10, 15)
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -405,6 +407,9 @@ def render_tray_icon(
                 fill=fg_color,
             )
         else:
+            brand_icon = render_app_logo_icon(size=size, padding_ratio=0.04)
+            if brand_icon is not None:
+                return brand_icon
             bg_color = (67, 97, 238, 255)
             rim_color = (129, 152, 255, 255)
             ring_color = (238, 242, 255, 255)
@@ -835,6 +840,11 @@ class FocusTrayApp:
             get_state=self._build_ui_state,
             render_app_logo=lambda sz: render_tray_icon(
                 25 * 60, 25 * 60, is_break=False, is_running=False, size=sz
+            ),
+            render_about_logo=lambda max_w, max_h, dark: render_about_wordmark(
+                max_width=max_w,
+                max_height=max_h,
+                dark_mode=dark,
             ),
             focus_options=FOCUS_OPTIONS_MINUTES,
             break_options=BREAK_OPTIONS_MINUTES,
